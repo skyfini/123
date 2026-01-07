@@ -1,0 +1,993 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>智慧教室排座位系統</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- FontAwesome -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" />
+    <!-- SweetAlert2 for nice alerts -->
+    <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+
+    <style>
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background-color: #f0f2f5;
+            -webkit-print-color-adjust: exact;
+        }
+
+        /* Custom Scrollbar */
+        ::-webkit-scrollbar { width: 6px; height: 6px; }
+        ::-webkit-scrollbar-track { background: #f1f1f1; }
+        ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 3px; }
+        ::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
+
+        /* Drag & Drop Styles */
+        .draggable-student {
+            cursor: grab;
+            user-select: none;
+            transition: all 0.2s;
+        }
+        .draggable-student:active {
+            cursor: grabbing;
+            transform: scale(1.05);
+            box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.1);
+        }
+        .draggable-student.dragging {
+            opacity: 0.5;
+        }
+        
+        /* New Style for hover feedback on editable items */
+        .draggable-student:hover {
+            filter: brightness(0.95);
+        }
+
+        /* Seat Styles */
+        .seat {
+            transition: all 0.2s;
+            aspect-ratio: 4/3;
+        }
+        .seat.drag-over {
+            border-color: #3b82f6;
+            background-color: #eff6ff;
+            transform: scale(1.02);
+        }
+        .seat.disabled {
+            background-color: transparent;
+            border-color: transparent;
+            pointer-events: none; /* Can't drop on disabled */
+        }
+        .seat.disabled .desk-icon {
+            display: none;
+        }
+        
+        /* Edit Mode Styles */
+        .edit-mode .seat:hover {
+            cursor: pointer;
+            border-color: #f87171;
+            background-color: #fef2f2;
+        }
+        .edit-mode .seat.disabled {
+            pointer-events: auto;
+            border: 2px dashed #cbd5e1;
+            opacity: 0.5;
+        }
+        .edit-mode .seat.disabled:hover {
+            border-color: #4ade80;
+            background-color: #f0fdf4;
+        }
+
+        /* Print Styles */
+        @media print {
+            .no-print { display: none !important; }
+            .print-only { display: block !important; }
+            body { background: white; }
+            .main-container { width: 100%; margin: 0; padding: 0; box-shadow: none; }
+            .seat { border: 2px solid #000; break-inside: avoid; }
+            .seat-name { font-size: 14pt; font-weight: bold; color: black !important; }
+            .seat-bg { background: white !important; }
+            #classroom-grid { gap: 10px; }
+        }
+    </style>
+</head>
+<body class="h-screen flex flex-col overflow-hidden text-gray-800">
+
+    <!-- Header -->
+    <header class="bg-white shadow-sm z-20 px-6 py-3 flex justify-between items-center no-print border-b border-gray-200">
+        <div class="flex items-center gap-3">
+            <div class="bg-blue-600 text-white p-2 rounded-lg">
+                <i class="fas fa-th text-xl"></i>
+            </div>
+            <div>
+                <h1 class="text-xl font-bold text-gray-800 tracking-tight">智慧教室排座位</h1>
+                <p class="text-xs text-gray-500">拖曳交換 · 雙擊改名 · 自動儲存</p>
+            </div>
+        </div>
+        <div class="flex gap-2">
+            <button onclick="toggleEditMode()" id="edit-btn" class="px-3 py-2 rounded-lg bg-gray-100 hover:bg-gray-200 text-gray-700 font-medium transition flex items-center gap-2 text-sm">
+                <i class="fas fa-edit"></i> 編輯格局
+            </button>
+            <div class="h-8 w-px bg-gray-300 mx-1 self-center"></div>
+            <button onclick="clearBoard()" class="px-3 py-2 rounded-lg bg-red-50 hover:bg-red-100 text-red-600 font-medium transition text-sm" title="全部移回名單">
+                <i class="fas fa-undo"></i> 清空
+            </button>
+            
+            <!-- Combined Priority Button -->
+            <button onclick="arrangeCombinedPriority()" class="px-3 py-2 rounded-lg bg-purple-600 hover:bg-purple-700 text-white font-medium shadow-sm transition flex items-center gap-2 text-sm" title="優先將指定號碼排後排，其餘男女梅花座">
+                <i class="fas fa-layer-group"></i> 綜合排列
+            </button>
+
+            <!-- Specific Back Row Group -->
+            <div class="flex items-center bg-gray-100 rounded-lg p-0.5">
+                 <button onclick="arrangeSpecificBackRow()" class="px-3 py-1.5 rounded-md bg-gray-600 hover:bg-gray-700 text-white font-medium shadow-sm transition flex items-center gap-2 text-sm" title="僅指定後排">
+                    <i class="fas fa-arrow-down"></i> 指定後排
+                </button>
+                <button onclick="configureBackRow()" class="px-2 py-1.5 ml-1 rounded-md text-gray-500 hover:text-gray-700 hover:bg-gray-200 transition text-sm" title="設定後排優先名單">
+                    <i class="fas fa-cog"></i>
+                </button>
+            </div>
+
+            <!-- Gender Alternating Button -->
+            <button onclick="arrangeGenderAlternating()" class="px-3 py-2 rounded-lg bg-pink-500 hover:bg-pink-600 text-white font-medium shadow-sm transition flex items-center gap-2 text-sm" title="僅男女梅花座">
+                <i class="fas fa-venus-mars"></i> 梅花座
+            </button>
+
+            <button onclick="randomizeSeats()" class="px-3 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-medium shadow-sm transition flex items-center gap-2 text-sm">
+                <i class="fas fa-dice"></i> 隨機
+            </button>
+            <button onclick="window.print()" class="px-3 py-2 rounded-lg bg-gray-800 hover:bg-gray-900 text-white font-medium shadow-sm transition text-sm">
+                <i class="fas fa-print"></i> 列印
+            </button>
+        </div>
+    </header>
+
+    <div class="flex-1 flex overflow-hidden">
+        
+        <!-- Sidebar: Student List -->
+        <aside class="w-80 bg-white border-r border-gray-200 flex flex-col shadow-lg z-10 no-print transition-all duration-300">
+            <!-- Add Student Section -->
+            <div class="p-5 border-b border-gray-100 bg-gray-50">
+                <div class="flex justify-between items-center mb-3">
+                    <h2 class="font-bold text-gray-700"><i class="fas fa-users mr-2"></i>學生名單</h2>
+                    <span id="unseated-count" class="bg-blue-100 text-blue-700 text-xs px-2 py-1 rounded-full font-bold">0</span>
+                </div>
+                
+                <div class="flex gap-2 mb-2">
+                    <input type="text" id="newStudentInput" placeholder="輸入姓名" 
+                           class="flex-1 px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                           onkeypress="handleEnter(event)">
+                    <button onclick="addStudent()" class="bg-blue-600 hover:bg-blue-700 text-white px-3 py-2 rounded-lg transition">
+                        <i class="fas fa-plus"></i>
+                    </button>
+                </div>
+                <button onclick="openBulkAddModal()" class="w-full text-xs text-blue-600 hover:text-blue-800 hover:underline text-left pl-1">
+                    + 批次新增 / 產生座號
+                </button>
+            </div>
+
+            <!-- Unseated List (Droppable) -->
+            <div id="sidebar-list" class="flex-1 overflow-y-auto p-4 space-y-2 bg-white drop-zone" 
+                 ondragover="allowDrop(event)" ondrop="dropToSidebar(event)">
+                <!-- Students appear here -->
+            </div>
+
+            <!-- Footer Stats -->
+            <div class="p-3 bg-gray-50 border-t border-gray-200 text-xs text-center text-gray-500">
+                <p>總人數: <span id="total-students">0</span> | 已入座: <span id="seated-students">0</span></p>
+                <button onclick="resetAllData()" class="mt-2 text-red-400 hover:text-red-600 underline">重置所有資料</button>
+            </div>
+        </aside>
+
+        <!-- Main: Classroom Grid -->
+        <main class="flex-1 bg-gray-100 overflow-auto p-8 flex justify-center items-start relative">
+            
+            <!-- Classroom Container (White Paper) -->
+            <div class="main-container bg-white shadow-xl rounded-xl p-8 min-h-[600px] flex flex-col items-center relative transition-all duration-300 border border-gray-200">
+                
+                <!-- Blackboard visual -->
+                <div class="w-full bg-gray-700 h-12 rounded-lg mb-8 flex items-center justify-center shadow-inner no-print">
+                    <span class="text-gray-400 text-sm tracking-widest font-semibold">黑 板 / 講 台 (FRONT)</span>
+                </div>
+                <div class="w-full border-b-2 border-black mb-8 hidden print-only text-center font-bold">講台 (FRONT)</div>
+
+                <!-- Controls for Grid Size (Visible in Edit Mode) -->
+                <div id="grid-controls" class="hidden mb-6 bg-yellow-50 border border-yellow-200 p-4 rounded-lg flex items-center gap-4 text-sm no-print w-full justify-center animate-fade-in">
+                    <div class="flex items-center gap-2">
+                        <label class="font-bold text-yellow-800">直排 (Rows):</label>
+                        <input type="number" id="rowsInput" min="1" max="15" value="5" class="w-16 p-1 border rounded text-center" onchange="updateGridSize()">
+                    </div>
+                    <div class="flex items-center gap-2">
+                        <label class="font-bold text-yellow-800">橫列 (Cols):</label>
+                        <input type="number" id="colsInput" min="1" max="15" value="6" class="w-16 p-1 border rounded text-center" onchange="updateGridSize()">
+                    </div>
+                    <div class="text-yellow-700 ml-4">
+                        <i class="fas fa-info-circle"></i> 點擊下方座位可切換為「走道/無座位」
+                    </div>
+                </div>
+
+                <!-- The Grid -->
+                <div id="classroom-grid" class="grid gap-4 transition-all duration-300">
+                    <!-- Seats generated by JS -->
+                </div>
+
+            </div>
+
+        </main>
+    </div>
+
+    <!-- Bulk Add Modal -->
+    <!-- Used standard HTML/CSS modal for simplicity -->
+    <div id="bulkModal" class="fixed inset-0 bg-black bg-opacity-50 z-50 hidden flex items-center justify-center no-print">
+        <div class="bg-white rounded-lg shadow-2xl w-96 p-6 transform transition-all scale-100">
+            <h3 class="text-lg font-bold mb-2">批次新增 / 產生座號</h3>
+            <p class="text-sm text-gray-500 mb-4">請貼上名單（一行一個），或使用下方工具快速產生。</p>
+            
+            <!-- Number Generator Tool -->
+            <div class="mb-4 flex items-center gap-2 text-sm bg-blue-50 p-3 rounded border border-blue-100">
+                <span class="text-gray-700 font-bold">產生:</span>
+                <input type="number" id="genStart" value="1" class="w-14 p-1 border rounded text-center text-gray-700" min="1">
+                <span class="text-gray-500">~</span>
+                <input type="number" id="genEnd" value="26" class="w-14 p-1 border rounded text-center text-gray-700" min="1">
+                <span class="text-gray-700">號</span>
+                <button onclick="generateNumberRange()" class="ml-auto px-3 py-1 bg-blue-600 text-white rounded hover:bg-blue-700 text-xs shadow-sm">
+                    <i class="fas fa-magic mr-1"></i>執行
+                </button>
+            </div>
+
+            <textarea id="bulkInput" rows="8" class="w-full p-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 text-sm font-mono" placeholder="王小明&#10;李大同..."></textarea>
+            
+            <div class="flex justify-end gap-2 mt-4">
+                <button onclick="closeBulkModal()" class="px-4 py-2 text-gray-600 hover:bg-gray-100 rounded">取消</button>
+                <button onclick="processBulkAdd()" class="px-4 py-2 bg-gray-800 text-white rounded hover:bg-gray-900">確認加入名單</button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // --- State Management ---
+        const DEFAULT_ROWS = 5;
+        const DEFAULT_COLS = 6;
+        
+        let state = {
+            rows: DEFAULT_ROWS,
+            cols: DEFAULT_COLS,
+            students: [], // { id, name }
+            seatMap: {},  // { "r_c": studentId | null }
+            disabledSeats: [], // ["r_c", ...]
+            // Default Back Row Numbers
+            backRowNumbers: [1, 10, 11, 12, 15, 16, 17, 18, 21, 22],
+            isEditMode: false
+        };
+
+        // --- Init ---
+        document.addEventListener('DOMContentLoaded', () => {
+            loadState();
+            render();
+        });
+
+        // --- Core Logic ---
+
+        function updateGridSize() {
+            const r = parseInt(document.getElementById('rowsInput').value);
+            const c = parseInt(document.getElementById('colsInput').value);
+            if (r > 0 && c > 0) {
+                state.rows = r;
+                state.cols = c;
+                saveState();
+                renderGrid();
+            }
+        }
+
+        function toggleEditMode() {
+            state.isEditMode = !state.isEditMode;
+            const btn = document.getElementById('edit-btn');
+            const controls = document.getElementById('grid-controls');
+            
+            if (state.isEditMode) {
+                btn.classList.add('bg-yellow-100', 'text-yellow-700');
+                btn.innerHTML = '<i class="fas fa-check"></i> 完成編輯';
+                controls.classList.remove('hidden');
+            } else {
+                btn.classList.remove('bg-yellow-100', 'text-yellow-700');
+                btn.innerHTML = '<i class="fas fa-edit"></i> 編輯格局';
+                controls.classList.add('hidden');
+            }
+            renderGrid(); // Re-render to update click handlers and styles
+        }
+
+        function toggleSeatStatus(row, col) {
+            if (!state.isEditMode) return;
+            
+            const key = `${row}_${col}`;
+            const idx = state.disabledSeats.indexOf(key);
+            
+            if (idx > -1) {
+                state.disabledSeats.splice(idx, 1); // Enable
+            } else {
+                // If disabling, remove student if present
+                if (state.seatMap[key]) {
+                    delete state.seatMap[key];
+                    renderSidebar(); // Update sidebar as student is now unseated
+                }
+                state.disabledSeats.push(key); // Disable
+            }
+            saveState();
+            renderGrid();
+        }
+
+        function addStudent() {
+            const input = document.getElementById('newStudentInput');
+            const name = input.value.trim();
+            if (!name) return;
+
+            const newStudent = {
+                id: 's_' + Date.now(),
+                name: name
+            };
+            
+            state.students.push(newStudent);
+            input.value = '';
+            saveState();
+            renderSidebar();
+            updateStats();
+        }
+
+        function handleEnter(e) {
+            if (e.key === 'Enter') addStudent();
+        }
+
+        // New function to handle renaming
+        async function editStudentName(id) {
+            const student = state.students.find(s => s.id === id);
+            if (!student) return;
+
+            const { value: newName } = await Swal.fire({
+                title: '修改姓名',
+                input: 'text',
+                inputValue: student.name,
+                showCancelButton: true,
+                confirmButtonText: '確定',
+                cancelButtonText: '取消',
+                inputValidator: (value) => {
+                    if (!value) {
+                        return '請輸入姓名!';
+                    }
+                }
+            });
+
+            if (newName) {
+                student.name = newName;
+                saveState();
+                render();
+            }
+        }
+
+        // NEW: Configure Back Row Numbers
+        async function configureBackRow() {
+            const { value: text } = await Swal.fire({
+                title: '設定後排優先名單',
+                input: 'textarea',
+                inputLabel: '請輸入要排在後面的座號 (用逗號隔開)',
+                inputValue: state.backRowNumbers.join(', '),
+                showCancelButton: true,
+                confirmButtonText: '儲存設定',
+                cancelButtonText: '取消',
+                footer: '此設定會影響「指定後排」與「綜合排列」功能'
+            });
+
+            if (text !== undefined) {
+                // Parse input: split by comma, space, chinese comma
+                const nums = text.split(/[,，\s]+/)
+                                 .map(s => parseInt(s))
+                                 .filter(n => !isNaN(n));
+                
+                // Remove duplicates and sort
+                state.backRowNumbers = [...new Set(nums)].sort((a,b) => a-b);
+                saveState();
+                Swal.fire({
+                    icon: 'success',
+                    title: '已更新名單',
+                    text: `後排號碼: ${state.backRowNumbers.join(', ')}`,
+                    timer: 1500,
+                    showConfirmButton: false
+                });
+            }
+        }
+
+        function generateNumberRange() {
+            const start = parseInt(document.getElementById('genStart').value) || 1;
+            const end = parseInt(document.getElementById('genEnd').value) || 30;
+            const textarea = document.getElementById('bulkInput');
+            
+            if (start > end) {
+                return Swal.fire('錯誤', '起始號碼不能大於結束號碼', 'error');
+            }
+
+            let text = "";
+            for(let i=start; i<=end; i++) {
+                text += i + "號\n";
+            }
+            
+            if(textarea.value.trim().length > 0) {
+                textarea.value += "\n" + text;
+            } else {
+                textarea.value = text;
+            }
+        }
+
+        function processBulkAdd() {
+            const text = document.getElementById('bulkInput').value;
+            const names = text.split(/\n/).map(n => n.trim()).filter(n => n);
+            
+            if(names.length === 0) return;
+
+            names.forEach((name, index) => {
+                state.students.push({
+                    id: 's_' + Date.now() + '_' + index,
+                    name: name
+                });
+            });
+            
+            document.getElementById('bulkInput').value = ''; // clear input
+            closeBulkModal();
+            saveState();
+            renderSidebar();
+            updateStats();
+            Swal.fire({
+                icon: 'success',
+                title: '已新增',
+                text: `成功加入 ${names.length} 位學生`,
+                timer: 1500,
+                showConfirmButton: false
+            });
+        }
+
+        function clearBoard() {
+            Swal.fire({
+                title: '清空座位?',
+                text: "所有學生將會回到左側名單中",
+                icon: 'warning',
+                showCancelButton: true,
+                confirmButtonColor: '#3085d6',
+                cancelButtonColor: '#d33',
+                confirmButtonText: '是的，清空!',
+                cancelButtonText: '取消'
+            }).then((result) => {
+                if (result.isConfirmed) {
+                    state.seatMap = {};
+                    saveState();
+                    render();
+                }
+            });
+        }
+
+        function randomizeSeats() {
+            // Get all available seat keys (not disabled)
+            let availableSeats = [];
+            for(let r=0; r<state.rows; r++){
+                for(let c=0; c<state.cols; c++){
+                    const key = `${r}_${c}`;
+                    if(!state.disabledSeats.includes(key)) {
+                        availableSeats.push(key);
+                    }
+                }
+            }
+
+            if(state.students.length === 0) {
+                return Swal.fire('沒有學生', '請先新增學生名單', 'info');
+            }
+
+            // Shuffle students
+            let shuffledStudents = [...state.students];
+            for (let i = shuffledStudents.length - 1; i > 0; i--) {
+                const j = Math.floor(Math.random() * (i + 1));
+                [shuffledStudents[i], shuffledStudents[j]] = [shuffledStudents[j], shuffledStudents[i]];
+            }
+
+            // Assign
+            state.seatMap = {};
+            availableSeats.forEach((key, index) => {
+                if (index < shuffledStudents.length) {
+                    state.seatMap[key] = shuffledStudents[index].id;
+                }
+            });
+
+            saveState();
+            render();
+            
+            Swal.fire({
+                icon: 'success',
+                title: '隨機分配完成!',
+                timer: 1000,
+                showConfirmButton: false
+            });
+        }
+
+        // New function for Gender Alternating Arrangement
+        function arrangeGenderAlternating() {
+            if(state.students.length === 0) {
+                return Swal.fire('沒有學生', '請先新增學生名單', 'info');
+            }
+
+            // 1. Separate students into Boys (<=13) and Girls (>13)
+            let boys = [];
+            let girls = [];
+            
+            state.students.forEach(s => {
+                // Try to extract number from name (e.g., "5號", "20號")
+                const match = s.name.match(/\d+/);
+                const num = match ? parseInt(match[0]) : 999;
+                
+                if (num <= 13) {
+                    boys.push(s);
+                } else {
+                    girls.push(s);
+                }
+            });
+
+            // 2. Shuffle both groups internally for randomness
+            boys.sort(() => Math.random() - 0.5);
+            girls.sort(() => Math.random() - 0.5);
+
+            // 3. Get available seats in order
+            let availableSeats = [];
+            for(let r=0; r<state.rows; r++){
+                for(let c=0; c<state.cols; c++){
+                    const key = `${r}_${c}`;
+                    if(!state.disabledSeats.includes(key)) {
+                        availableSeats.push({ r, c, key });
+                    }
+                }
+            }
+
+            // 4. Assign logic (Checkerboard)
+            state.seatMap = {};
+            
+            availableSeats.forEach(seat => {
+                const { r, c, key } = seat;
+                
+                // Checkerboard pattern: (row + col) % 2 determines preference
+                // Even sum: Prefer Boy. Odd sum: Prefer Girl.
+                const preferBoy = (r + c) % 2 === 0;
+
+                let selectedStudent = null;
+
+                if (preferBoy) {
+                    if (boys.length > 0) selectedStudent = boys.pop();
+                    else if (girls.length > 0) selectedStudent = girls.pop();
+                } else {
+                    if (girls.length > 0) selectedStudent = girls.pop();
+                    else if (boys.length > 0) selectedStudent = boys.pop();
+                }
+
+                if (selectedStudent) {
+                    state.seatMap[key] = selectedStudent.id;
+                }
+            });
+
+            saveState();
+            render();
+
+            Swal.fire({
+                icon: 'success',
+                title: '男女梅花座分配完成!',
+                text: '依照號碼 1-13 (男) 與 14-26 (女) 交錯排列',
+                timer: 2000,
+                showConfirmButton: false
+            });
+        }
+
+        // Specific Back Row Constraint
+        function arrangeSpecificBackRow() {
+             if(state.students.length === 0) {
+                return Swal.fire('沒有學生', '請先新增學生名單', 'info');
+            }
+
+            // Use the configured list
+            const backRowNumbers = state.backRowNumbers;
+
+            let backGroup = [];
+            let otherGroup = [];
+
+            state.students.forEach(s => {
+                const match = s.name.match(/\d+/);
+                const num = match ? parseInt(match[0]) : -1;
+                
+                if (backRowNumbers.includes(num)) {
+                    backGroup.push(s);
+                } else {
+                    otherGroup.push(s);
+                }
+            });
+
+            // Shuffle both groups
+            backGroup.sort(() => Math.random() - 0.5);
+            otherGroup.sort(() => Math.random() - 0.5);
+
+            // Get all available seats
+            let availableSeats = [];
+            for(let r=0; r<state.rows; r++){
+                for(let c=0; c<state.cols; c++){
+                    const key = `${r}_${c}`;
+                    if(!state.disabledSeats.includes(key)) {
+                        availableSeats.push({ r, c, key });
+                    }
+                }
+            }
+
+            // Sort seats: Back rows (higher r) first for the backGroup
+            const seatsBackToFront = [...availableSeats].sort((a, b) => b.r - a.r || a.c - b.c);
+
+            state.seatMap = {};
+            
+            // Fill back group first into the back-most seats
+            seatsBackToFront.forEach((seat, index) => {
+                let studentToSeat = null;
+
+                if (backGroup.length > 0) {
+                    studentToSeat = backGroup.shift(); // Take one
+                } else if (otherGroup.length > 0) {
+                    studentToSeat = otherGroup.shift();
+                }
+
+                if (studentToSeat) {
+                    state.seatMap[seat.key] = studentToSeat.id;
+                }
+            });
+
+            saveState();
+            render();
+
+            Swal.fire({
+                icon: 'success',
+                title: '指定後排分配完成!',
+                text: '指定號碼已盡量安排在後排座位',
+                timer: 2000,
+                showConfirmButton: false
+            });
+        }
+
+        // NEW: Combined Priority (Back Row -> Then Gender Alternating)
+        function arrangeCombinedPriority() {
+             if(state.students.length === 0) {
+                return Swal.fire('沒有學生', '請先新增學生名單', 'info');
+            }
+
+            // 1. Define Groups using state.backRowNumbers
+            const backRowNumbers = state.backRowNumbers;
+            let backGroup = [];
+            let remainingBoys = [];
+            let remainingGirls = [];
+
+            state.students.forEach(s => {
+                const match = s.name.match(/\d+/);
+                const num = match ? parseInt(match[0]) : 999;
+                
+                // Priority 1: Back Row List
+                if (backRowNumbers.includes(num)) {
+                    backGroup.push(s);
+                } else {
+                    // Priority 2: Gender Separation for remaining
+                    if (num <= 13) {
+                        remainingBoys.push(s);
+                    } else {
+                        remainingGirls.push(s);
+                    }
+                }
+            });
+
+            // Shuffle all groups
+            backGroup.sort(() => Math.random() - 0.5);
+            remainingBoys.sort(() => Math.random() - 0.5);
+            remainingGirls.sort(() => Math.random() - 0.5);
+
+            // 2. Get All Seats
+            let availableSeats = [];
+            for(let r=0; r<state.rows; r++){
+                for(let c=0; c<state.cols; c++){
+                    const key = `${r}_${c}`;
+                    if(!state.disabledSeats.includes(key)) {
+                        availableSeats.push({ r, c, key });
+                    }
+                }
+            }
+
+            state.seatMap = {};
+
+            // 3. Assign Back Row Group
+            // Sort seats from back (high R) to front
+            // Secondary sort by column doesn't matter much for randomness, but let's do standard
+            let seatsForBack = [...availableSeats].sort((a, b) => b.r - a.r || a.c - b.c);
+            
+            // Map to track used seats to avoid double assignment
+            let usedKeys = new Set();
+
+            backGroup.forEach(student => {
+                if(seatsForBack.length > 0) {
+                    const seat = seatsForBack.shift(); // Take the furthest back seat
+                    state.seatMap[seat.key] = student.id;
+                    usedKeys.add(seat.key);
+                }
+            });
+
+            // 4. Assign Remaining (Gender Alternating)
+            // Filter available seats to remove those used by back group
+            let remainingSeats = availableSeats.filter(s => !usedKeys.has(s.key));
+            
+            // Sort remaining seats by standard reading order (Front to Back) for nice checkerboard
+            remainingSeats.sort((a, b) => a.r - b.r || a.c - b.c);
+
+            remainingSeats.forEach(seat => {
+                const { r, c, key } = seat;
+                
+                // Checkerboard pattern
+                const preferBoy = (r + c) % 2 === 0;
+
+                let selectedStudent = null;
+
+                if (preferBoy) {
+                    if (remainingBoys.length > 0) selectedStudent = remainingBoys.pop();
+                    else if (remainingGirls.length > 0) selectedStudent = remainingGirls.pop();
+                } else {
+                    if (remainingGirls.length > 0) selectedStudent = remainingGirls.pop();
+                    else if (remainingBoys.length > 0) selectedStudent = remainingBoys.pop();
+                }
+
+                if (selectedStudent) {
+                    state.seatMap[key] = selectedStudent.id;
+                }
+            });
+
+            saveState();
+            render();
+
+            Swal.fire({
+                icon: 'success',
+                title: '綜合排列完成!',
+                html: '1. 指定號碼優先排後排<br>2. 其餘學生依男女梅花座排列',
+                timer: 2500,
+                showConfirmButton: false
+            });
+        }
+
+        function resetAllData() {
+            if(confirm("確定要重置所有資料嗎？這將刪除所有學生和設定。")) {
+                localStorage.removeItem('seating_chart_state');
+                location.reload();
+            }
+        }
+
+        // --- Drag and Drop Logic ---
+
+        function dragStart(e) {
+            e.dataTransfer.setData("text/studentId", e.target.getAttribute('data-id'));
+            e.dataTransfer.setData("text/sourceType", e.target.parentElement.classList.contains('seat') ? 'seat' : 'sidebar');
+            e.dataTransfer.setData("text/sourceKey", e.target.parentElement.getAttribute('data-key') || '');
+            e.target.classList.add('dragging');
+        }
+
+        function dragEnd(e) {
+            e.target.classList.remove('dragging');
+            document.querySelectorAll('.drag-over').forEach(el => el.classList.remove('drag-over'));
+        }
+
+        function allowDrop(e) {
+            e.preventDefault();
+            const zone = e.target.closest('.drop-zone') || e.target.closest('.seat');
+            if (zone && !zone.classList.contains('disabled')) {
+                zone.classList.add('drag-over');
+            }
+        }
+
+        function dropToSeat(e) {
+            e.preventDefault();
+            const seatDiv = e.target.closest('.seat');
+            seatDiv.classList.remove('drag-over');
+            
+            if (!seatDiv || seatDiv.classList.contains('disabled')) return;
+
+            const studentId = e.dataTransfer.getData("text/studentId");
+            const sourceType = e.dataTransfer.getData("text/sourceType");
+            const sourceKey = e.dataTransfer.getData("text/sourceKey");
+            const targetKey = seatDiv.getAttribute('data-key');
+
+            if (sourceType === 'seat' && sourceKey === targetKey) return; // Dropped on self
+
+            // Logic:
+            // 1. If target seat has a student? Swap.
+            // 2. If target seat is empty? Move.
+            
+            const existingStudentId = state.seatMap[targetKey];
+
+            // Assign dragged student to new seat
+            state.seatMap[targetKey] = studentId;
+
+            // Handle source
+            if (sourceType === 'seat') {
+                if (existingStudentId) {
+                    // Swap: Put target's old student into source seat
+                    state.seatMap[sourceKey] = existingStudentId;
+                } else {
+                    // Move: Clear source seat
+                    delete state.seatMap[sourceKey];
+                }
+            } else {
+                // From sidebar
+                if (existingStudentId) {
+                    // Target had a student, that student goes back to sidebar (removed from map)
+                    // No extra code needed, just overwriting the map entry effectively "unseats" the old one
+                }
+            }
+
+            saveState();
+            render();
+        }
+
+        function dropToSidebar(e) {
+            e.preventDefault();
+            const sidebar = document.getElementById('sidebar-list');
+            sidebar.classList.remove('drag-over');
+
+            const studentId = e.dataTransfer.getData("text/studentId");
+            const sourceType = e.dataTransfer.getData("text/sourceType");
+            const sourceKey = e.dataTransfer.getData("text/sourceKey");
+
+            if (sourceType === 'seat') {
+                // Remove from seat map
+                delete state.seatMap[sourceKey];
+                saveState();
+                render();
+            }
+        }
+
+
+        // --- Rendering ---
+
+        function render() {
+            renderSidebar();
+            renderGrid();
+            updateStats();
+            
+            // Sync inputs
+            document.getElementById('rowsInput').value = state.rows;
+            document.getElementById('colsInput').value = state.cols;
+        }
+
+        function renderSidebar() {
+            const list = document.getElementById('sidebar-list');
+            list.innerHTML = '';
+
+            // Get IDs of seated students
+            const seatedIds = Object.values(state.seatMap);
+
+            // Filter unseated students
+            const unseated = state.students.filter(s => !seatedIds.includes(s.id));
+
+            unseated.forEach(s => {
+                const el = createStudentElement(s);
+                list.appendChild(el);
+            });
+            
+            document.getElementById('unseated-count').innerText = unseated.length;
+        }
+
+        function renderGrid() {
+            const grid = document.getElementById('classroom-grid');
+            grid.innerHTML = '';
+            
+            // Set grid columns CSS
+            grid.style.gridTemplateColumns = `repeat(${state.cols}, minmax(100px, 1fr))`;
+
+            for (let r = 0; r < state.rows; r++) {
+                for (let c = 0; c < state.cols; c++) {
+                    const key = `${r}_${c}`;
+                    const isDisabled = state.disabledSeats.includes(key);
+                    const studentId = state.seatMap[key];
+                    const student = studentId ? state.students.find(s => s.id === studentId) : null;
+
+                    const seatDiv = document.createElement('div');
+                    seatDiv.className = `seat relative border-2 rounded-lg flex flex-col items-center justify-center p-2 
+                                        ${isDisabled ? 'disabled' : 'bg-white border-gray-300 hover:border-blue-400'}`;
+                    seatDiv.setAttribute('data-key', key);
+
+                    if (state.isEditMode) {
+                         seatDiv.onclick = () => toggleSeatStatus(r, c);
+                    } else if (!isDisabled) {
+                        seatDiv.ondragover = allowDrop;
+                        seatDiv.ondrop = dropToSeat;
+                    }
+
+                    // Background Desk Icon (faint)
+                    if (!isDisabled) {
+                        seatDiv.innerHTML = `<i class="desk-icon fas fa-chair text-gray-100 text-5xl absolute z-0"></i>`;
+                    }
+
+                    // Student Card inside Seat
+                    if (student && !isDisabled) {
+                        const studentEl = createStudentElement(student, true);
+                        seatDiv.appendChild(studentEl);
+                    } else if (state.isEditMode && isDisabled) {
+                        seatDiv.innerHTML = `<span class="text-xs text-gray-400 select-none">走道</span>`;
+                    }
+
+                    grid.appendChild(seatDiv);
+                }
+            }
+        }
+
+        function createStudentElement(student, isSeated = false) {
+            const div = document.createElement('div');
+            div.className = `draggable-student z-10 w-full rounded shadow-sm flex items-center justify-center font-bold text-gray-700
+                             ${isSeated ? 'h-full bg-blue-50 border border-blue-200 text-lg seat-bg seat-name' : 'p-3 bg-white border border-gray-200 hover:border-blue-500 mb-2'}`;
+            div.setAttribute('draggable', 'true');
+            div.setAttribute('data-id', student.id);
+            div.setAttribute('title', '雙擊可修改名稱'); // Add tooltip
+            div.innerText = student.name;
+            div.addEventListener('dragstart', dragStart);
+            div.addEventListener('dragend', dragEnd);
+            
+            // Add double click event listener
+            div.ondblclick = (e) => {
+                e.stopPropagation(); // Prevent triggering seat clicks if any
+                editStudentName(student.id);
+            };
+            
+            if(!isSeated) {
+                // Delete button for sidebar items
+                const delBtn = document.createElement('button');
+                delBtn.className = "ml-auto text-gray-300 hover:text-red-500 text-xs px-2";
+                delBtn.innerHTML = '<i class="fas fa-times"></i>';
+                delBtn.onclick = (e) => {
+                    e.stopPropagation(); // prevent drag
+                    removeStudent(student.id);
+                };
+                div.classList.replace('justify-center', 'justify-between'); // Change layout for sidebar
+                div.appendChild(delBtn);
+            }
+            
+            return div;
+        }
+
+        function removeStudent(id) {
+            if(confirm("移除這位學生？")) {
+                state.students = state.students.filter(s => s.id !== id);
+                saveState();
+                render();
+            }
+        }
+
+        function updateStats() {
+            document.getElementById('total-students').innerText = state.students.length;
+            document.getElementById('seated-students').innerText = Object.keys(state.seatMap).length;
+        }
+
+        // --- Persistence ---
+        function saveState() {
+            localStorage.setItem('seating_chart_state', JSON.stringify(state));
+        }
+
+        function loadState() {
+            const saved = localStorage.getItem('seating_chart_state');
+            if (saved) {
+                try {
+                    const parsed = JSON.parse(saved);
+                    // Merge to ensure structure integrity
+                    state = { ...state, ...parsed };
+                } catch(e) { console.error("Load error", e); }
+            }
+        }
+
+        // --- Modals ---
+        function openBulkAddModal() {
+            document.getElementById('bulkModal').classList.remove('hidden');
+            document.getElementById('bulkInput').focus();
+        }
+        function closeBulkModal() {
+            document.getElementById('bulkModal').classList.add('hidden');
+        }
+
+    </script>
+</body>
+</html>
